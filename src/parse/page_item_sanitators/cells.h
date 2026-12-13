@@ -572,6 +572,25 @@ namespace pdflib
       const page_item<PAGE_CELL>& rhs);
 
     /**
+     * @brief Tests whether two placement-aware characters share a baseline.
+     *
+     * Compares the PDF text origins along the axis normal to the writing
+     * direction. Unlike the painted glyph boxes, the origins do not depend on
+     * the ink of each glyph, so a raised glyph (ordinal indicator, degree
+     * sign, apostrophe) and a low one (comma, period) drawn on the same
+     * baseline are recognised as such even when their ink boxes do not
+     * overlap.
+     *
+     * @param lhs Previous visible character.
+     * @param rhs Candidate following character.
+     * @return False when either cell lacks text placement, otherwise true
+     * when the baseline offset is at most 0.35 of the smaller nominal height.
+     * @par Complexity O(1).
+     */
+    static bool share_baseline(const page_item<PAGE_CELL>& lhs,
+                               const page_item<PAGE_CELL>& rhs);
+
+    /**
      * @brief Measures transverse overlap between two cells' facing edges.
      *
      * Projects the trailing edge of @p lhs and leading edge of @p rhs onto the
@@ -1318,6 +1337,23 @@ namespace pdflib
         return true;
       }
 
+    if(share_baseline(lhs, rhs))
+      {
+        return true;
+      }
+
+    return is_local_positioned_attachment(lhs, rhs);
+  }
+
+  inline bool page_item_sanitator<PAGE_CELLS>::share_baseline(
+      const page_item<PAGE_CELL>& lhs,
+      const page_item<PAGE_CELL>& rhs)
+  {
+    if(not lhs.has_text_placement or not rhs.has_text_placement)
+      {
+        return false;
+      }
+
     const double nx = -lhs.writing_axis_y;
     const double ny = lhs.writing_axis_x;
     const double baseline_offset = std::abs(
@@ -1326,12 +1362,7 @@ namespace pdflib
     const double nominal_height = std::max(
       1.e-6,
       std::min(lhs.nominal_text_height, rhs.nominal_text_height));
-    if(baseline_offset <= 0.35 * nominal_height)
-      {
-        return true;
-      }
-
-    return is_local_positioned_attachment(lhs, rhs);
+    return baseline_offset <= 0.35 * nominal_height;
   }
 
   inline bool page_item_sanitator<PAGE_CELLS>::is_local_positioned_attachment(
@@ -1472,7 +1503,12 @@ namespace pdflib
     const double layout_scale = std::max(cell_advance_length(lhs),
                                          cell_advance_length(rhs));
     const double gap = forward_gap(lhs, rhs);
+    // Tight glyph boxes (Type 3 glyphs report their ink box) need not
+    // overlap across the line even on one baseline: the ink of a raised "º"
+    // ends above the top of a following ",". The text origins still put
+    // such glyphs on the same line.
     if(facing_edge_overlap(lhs, rhs) <= 1.e-6 and
+       not share_baseline(lhs, rhs) and
        not is_local_positioned_attachment(lhs, rhs))
       {
         return false;

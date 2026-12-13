@@ -299,3 +299,50 @@ def test_type3_clip_path_is_not_painted():
     image = region_image(render_page(_type3_pdf(charproc)), GLYPH_BOX)
 
     assert coverage_ratio(image) == pytest.approx(0.25, abs=0.02)
+
+
+def _ordinal_comma_pdf() -> bytes:
+    """Two lines in a Type3 font: "66º," and, below it, "66".
+
+    Each charproc declares its ink box with `d1`, so the raised ordinal
+    indicator and the comma below the x-height get boxes that do not overlap
+    vertically, although both sit on the line's baseline (issue #523).
+    """
+    charprocs = {
+        "six": b"550 0 50 0 500 700 d1\n50 0 450 700 re f\n",
+        "ordmasculine": b"400 0 50 400 350 700 d1\n50 400 300 300 re f\n",
+        "comma": b"280 0 50 -150 200 100 d1\n50 -150 150 250 re f\n",
+    }
+    text = "BT\n/T3 20 Tf\n20 120 Td\n(66\\272,) Tj\n0 -30 Td\n(66) Tj\nET\n"
+    return build_pdf(
+        [
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] "
+            "/Resources << /Font << /T3 5 0 R >> >> /Contents 4 0 R >>",
+            content_stream(text),
+            "<< /Type /Font /Subtype /Type3 /FontBBox [0 -150 550 700] "
+            "/FontMatrix [0.001 0 0 0.001 0 0] /CharProcs 6 0 R "
+            "/Encoding << /Type /Encoding "
+            "/Differences [44 /comma 54 /six 186 /ordmasculine] >> "
+            "/FirstChar 44 /LastChar 186 "
+            f"/Widths [280 {' '.join(['0'] * 9)} 550 {' '.join(['0'] * 131)} 400] "
+            "/Resources << >> >>",
+            "<< /six 7 0 R /ordmasculine 8 0 R /comma 9 0 R >>",
+            *(stream_object("", charprocs[name]) for name in charprocs),
+        ]
+    )
+
+
+def test_tight_glyph_boxes_on_one_baseline_stay_on_one_line():
+    """A comma after a raised "º" belongs to the same text line.
+
+    The ink boxes of "º" and "," do not overlap across the line, but the PDF
+    places both on the same baseline, so the comma must not become a text
+    line of its own.
+    """
+    page = parse_page(_ordinal_comma_pdf())
+
+    chars = [cell.text for cell in page.iterate_cells(TextCellUnit.CHAR)]
+    assert chars == ["6", "6", "º", ",", "6", "6"]
+    assert [cell.text for cell in page.textline_cells] == ["66º,", "66"]
