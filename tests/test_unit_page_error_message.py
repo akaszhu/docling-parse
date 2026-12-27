@@ -8,12 +8,26 @@ count, so the message now reads "Error decoding page 2: ...".
 
 import re
 
-from tests.pdf_builder import parse_results
-from tests.test_unit_damaged_pages import _cut_at_60_percent, _multi_page
+from tests.pdf_builder import build_pdf, content_stream, parse_results
 
 
 def test_failed_page_message_does_not_show_the_document_key():
-    results = parse_results(_cut_at_60_percent(_multi_page(3)))
+    # Keep the cross-reference table and trailer: qpdf < 12 (RHEL 10 ships
+    # 11.8) cannot recover a document cut before its trailer. Pages 2 and 3
+    # refer to content objects that are absent from this otherwise complete file.
+    page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents {} 0 R >>"
+    pdf = build_pdf(
+        [
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 >>",
+            page.format(6),
+            page.format(7),
+            page.format(8),
+            content_stream("0 0 20 20 re f"),
+        ]
+    )
+    results = parse_results(pdf)
+    assert bool(results[1])
     failed = [results[n] for n in sorted(results) if not bool(results[n])]
 
     assert [r.page_number for r in failed] == [2, 3]
